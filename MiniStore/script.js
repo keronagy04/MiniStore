@@ -1,762 +1,786 @@
-﻿// =========================================================
-// MINISTORE - FRONTEND
-// =========================================================
 
-const $ = selector => document.querySelector(selector);
+"use strict";
 
-const currency = amount =>
-    `EGP ${Number(amount || 0).toLocaleString('en-EG', {
-        maximumFractionDigits: 2
-    })}`;
+/* =========================================================
+   SUPABASE CONFIGURATION
+========================================================= */
 
+const SUPABASE_URL = "https://iaedpepyqnrttekkfrbb.supabase.co";
+const SUPABASE_KEY = "YOUR_SUPABASE_PUBLISHABLE_KEY";
+
+const supabaseClient = window.supabase.createClient(
+    SUPABASE_URL,
+    SUPABASE_KEY
+);
+
+/* =========================================================
+   PRODUCTS PRESENTATION DATA
+   Price and stock are always loaded from Supabase.
+========================================================= */
+
+const productPresentation = [
+    {
+        id: 1,
+        category: "Electronics",
+        oldPrice: 1799,
+        rating: 4.8,
+        reviews: 124,
+        image: "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=700",
+        description: "Enjoy your favorite music with these wireless headphones."
+    },
+    {
+        id: 2,
+        category: "Electronics",
+        oldPrice: 2699,
+        rating: 4.7,
+        reviews: 98,
+        image: "https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=700",
+        description: "A smart watch designed for your everyday lifestyle."
+    },
+    {
+        id: 3,
+        category: "Accessories",
+        oldPrice: 1099,
+        rating: 4.6,
+        reviews: 76,
+        image: "https://images.unsplash.com/photo-1553062407-98eeb64c6a62?w=700",
+        description: "A practical backpack for work, school and travel."
+    },
+    {
+        id: 4,
+        category: "Accessories",
+        oldPrice: 1499,
+        rating: 4.5,
+        reviews: 62,
+        image: "https://images.unsplash.com/photo-1524805444758-089113d48a6d?w=700",
+        description: "A minimalist watch with a timeless design."
+    },
+    {
+        id: 5,
+        category: "Electronics",
+        oldPrice: 1299,
+        rating: 4.7,
+        reviews: 85,
+        image: "https://images.unsplash.com/photo-1608043152269-423dbba4e7e1?w=700",
+        description: "Portable wireless speaker with powerful sound."
+    },
+    {
+        id: 6,
+        category: "Fashion",
+        oldPrice: 799,
+        rating: 4.4,
+        reviews: 54,
+        image: "https://images.unsplash.com/photo-1511499767150-a48a237f0083?w=700",
+        description: "Classic sunglasses for a clean everyday look."
+    },
+    {
+        id: 7,
+        category: "Electronics",
+        oldPrice: 2099,
+        rating: 4.9,
+        reviews: 145,
+        image: "https://images.unsplash.com/photo-1595225476474-87563907a212?w=700",
+        description: "Mechanical keyboard designed for a satisfying typing experience."
+    },
+    {
+        id: 8,
+        category: "Accessories",
+        oldPrice: 549,
+        rating: 4.3,
+        reviews: 41,
+        image: "https://images.unsplash.com/photo-1627123424574-724758594e93?w=700",
+        description: "A compact wallet for your everyday essentials."
+    }
+];
+
+/* =========================================================
+   APPLICATION STATE
+========================================================= */
+
+let currentUser = null;
 let products = [];
 let cart = [];
+let activeCategory = "All";
+let authMode = "login";
 
-try {
-    cart = JSON.parse(localStorage.getItem('ministore_cart') || '[]');
-    if (!Array.isArray(cart)) cart = [];
-} catch {
-    cart = [];
+const CART_KEY = "ministore_cart";
+
+const $ = id => document.getElementById(id);
+
+function money(value) {
+    return new Intl.NumberFormat("en-EG", {
+        style: "currency",
+        currency: "EGP",
+        maximumFractionDigits: 2
+    }).format(Number(value || 0));
 }
 
-let currentCategory = 'All';
-let toastTimer;
-
-// DOM
-const grid = $('#productsGrid');
-const cartPanel = $('#cartPanel');
-const overlay = $('#overlay');
-const checkoutModal = $('#checkoutModal');
-const checkoutForm = $('#checkoutForm');
-
-const cartCount = $('#cartCount');
-const cartItems = $('#cartItems');
-const cartTotal = $('#cartTotal');
-
-const searchInput = $('#searchInput');
-const sortSelect = $('#sortSelect');
-const categoryButtons = document.querySelectorAll('.filter-btn');
-
-const ordersList = $('#ordersList');
-const checkoutSummary = $('#checkoutSummary');
-const orderSuccess = $('#orderSuccess');
-
-// =========================================================
-// HELPERS
-// =========================================================
-
-function escapeHtml(value) {
-    return String(value ?? '').replace(/[&<>"']/g, char => ({
-        '&': '&amp;',
-        '<': '&lt;',
-        '>': '&gt;',
-        '"': '&quot;',
-        "'": '&#39;'
-    }[char]));
+function escapeHTML(value) {
+    return String(value ?? "").replace(/[&<>"']/g, character => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#039;"
+    })[character]);
 }
 
-async function fetchJson(url, options = {}) {
-    const response = await fetch(url, options);
+function showToast(message) {
+    const toast = $("toast");
+    toast.textContent = message;
+    toast.classList.add("show");
 
-    let data;
+    clearTimeout(showToast.timeout);
+    showToast.timeout = setTimeout(() => {
+        toast.classList.remove("show");
+    }, 3000);
+}
 
-    try {
-        data = await response.json();
-    } catch {
-        throw new Error('Invalid server response.');
+/* =========================================================
+   AUTHENTICATION
+========================================================= */
+
+function openAuth(mode) {
+    authMode = mode;
+
+    $("authTitle").textContent =
+        mode === "login" ? "Welcome Back" : "Create Account";
+
+    $("authSubmitBtn").textContent =
+        mode === "login" ? "Login" : "Register";
+
+    $("authSwitch").innerHTML = mode === "login"
+        ? `Don't have an account? <a href="#" id="switchAuth">Register</a>`
+        : `Already have an account? <a href="#" id="switchAuth">Login</a>`;
+
+    $("switchAuth").onclick = event => {
+        event.preventDefault();
+        openAuth(authMode === "login" ? "register" : "login");
+    };
+
+    $("authModal").classList.add("active");
+}
+
+async function updateAuthUI(user) {
+    const previousUserId = currentUser?.id ?? null;
+    currentUser = user;
+
+    $("loginBtn").hidden = !!user;
+    $("registerBtn").hidden = !!user;
+    $("logoutBtn").hidden = !user;
+    $("userEmail").textContent = user?.email || "";
+
+    if (previousUserId !== (user?.id ?? null)) {
+        cart = [];
+        loadCart();
+        renderCart();
     }
 
-    if (!response.ok) {
-        throw new Error(data.message || 'Request failed.');
+    if (user) {
+        await loadOrders();
+    } else {
+        $("ordersList").innerHTML =
+            "<p>Please login to view your orders.</p>";
     }
-
-    return data;
 }
 
-function toast(message, error = false) {
-    const element = $('#toast');
+async function initializeAuth() {
+    const { data, error } = await supabaseClient.auth.getSession();
 
-    element.textContent = message;
-    element.classList.toggle('error', error);
-    element.classList.add('show');
-
-    clearTimeout(toastTimer);
-
-    toastTimer = setTimeout(() => {
-        element.classList.remove('show', 'error');
-    }, 2800);
-}
-
-// =========================================================
-// PRODUCTS / SEARCH / FILTER / SORT
-// =========================================================
-
-function getFilteredProducts() {
-    const search = searchInput.value.trim().toLowerCase();
-
-    let list = products.filter(product => {
-        const categoryMatch =
-            currentCategory === 'All' ||
-            product.category === currentCategory;
-
-        const text = [
-            product.name,
-            product.category,
-            product.description
-        ].join(' ').toLowerCase();
-
-        return categoryMatch && text.includes(search);
-    });
-
-    switch (sortSelect.value) {
-        case 'price-low':
-            list.sort((a, b) => Number(a.price) - Number(b.price));
-            break;
-
-        case 'price-high':
-            list.sort((a, b) => Number(b.price) - Number(a.price));
-            break;
-
-        case 'rating':
-            list.sort((a, b) => Number(b.rating) - Number(a.rating));
-            break;
-
-        case 'name':
-            list.sort((a, b) => a.name.localeCompare(b.name));
-            break;
-    }
-
-    return list;
-}
-
-function renderProducts() {
-    const list = getFilteredProducts();
-
-    $('#resultsCount').textContent =
-        `${list.length} product${list.length === 1 ? '' : 's'} found`;
-
-    if (!list.length) {
-        grid.innerHTML = `
-            <div class="empty-state">
-                <h3>No products found</h3>
-                <p>Try changing your search or filters.</p>
-                <button class="btn btn-secondary" id="clearFiltersBtn">
-                    Clear Filters
-                </button>
-            </div>
-        `;
-
-        $('#clearFiltersBtn').onclick = () => {
-            searchInput.value = '';
-            currentCategory = 'All';
-            sortSelect.value = 'featured';
-
-            categoryButtons.forEach(btn => {
-                btn.classList.toggle('active', btn.dataset.category === 'All');
-            });
-
-            renderProducts();
-        };
-
+    if (error) {
+        console.error(error);
+        showToast("Could not restore your session");
         return;
     }
 
-    grid.innerHTML = list.map(product => `
+    await updateAuthUI(data.session?.user || null);
+
+    supabaseClient.auth.onAuthStateChange((_event, session) => {
+        setTimeout(() => {
+            updateAuthUI(session?.user || null);
+        }, 0);
+    });
+}
+
+$("loginBtn").addEventListener("click", () => openAuth("login"));
+$("registerBtn").addEventListener("click", () => openAuth("register"));
+
+$("logoutBtn").addEventListener("click", async () => {
+    const { error } = await supabaseClient.auth.signOut();
+
+    if (error) {
+        showToast(error.message);
+        return;
+    }
+
+    showToast("Logged out successfully");
+});
+
+$("closeAuth").addEventListener("click", () => {
+    $("authModal").classList.remove("active");
+});
+
+$("authForm").addEventListener("submit", async event => {
+    event.preventDefault();
+
+    const email = $("authEmail").value.trim();
+    const password = $("authPassword").value;
+
+    const submitButton = $("authSubmitBtn");
+    submitButton.disabled = true;
+
+    try {
+        let result;
+
+        if (authMode === "register") {
+            result = await supabaseClient.auth.signUp({
+                email,
+                password
+            });
+        } else {
+            result = await supabaseClient.auth.signInWithPassword({
+                email,
+                password
+            });
+        }
+
+        if (result.error) {
+            throw result.error;
+        }
+
+        if (authMode === "register" && !result.data.session) {
+            showToast("Check your email to confirm your account.");
+        } else {
+            $("authModal").classList.remove("active");
+            showToast(
+                authMode === "register"
+                    ? "Account created successfully"
+                    : "Welcome back"
+            );
+        }
+    } catch (error) {
+        showToast(error.message || "Authentication failed");
+    } finally {
+        submitButton.disabled = false;
+    }
+});
+
+/* =========================================================
+   PRODUCTS
+========================================================= */
+
+async function loadProducts() {
+    $("productsGrid").innerHTML =
+        '<p class="loading">Loading products...</p>';
+
+    const { data, error } = await supabaseClient
+        .from("products")
+        .select("id, name, price, stock")
+        .order("id");
+
+    if (error) {
+        console.error(error);
+        $("productsGrid").innerHTML =
+            "<p>Could not load products. Please try again later.</p>";
+        return;
+    }
+
+    products = (data || []).map(item => {
+        const presentation = productPresentation.find(
+            product => Number(product.id) === Number(item.id)
+        );
+
+        return {
+            ...presentation,
+            id: Number(item.id),
+            name: item.name,
+            price: Number(item.price),
+            stock: Number(item.stock)
+        };
+    });
+
+    renderCategories();
+    renderProducts();
+}
+
+function renderCategories() {
+    const categories = [
+        "All",
+        ...new Set(products.map(product => product.category || "Other"))
+    ];
+
+    $("categories").innerHTML = categories.map(category => `
+        <button
+            class="category ${category === activeCategory ? "active" : ""}"
+            data-category="${escapeHTML(category)}">
+            ${escapeHTML(category)}
+        </button>
+    `).join("");
+
+    document.querySelectorAll(".category").forEach(button => {
+        button.addEventListener("click", () => {
+            activeCategory = button.dataset.category;
+            renderCategories();
+            renderProducts();
+        });
+    });
+}
+
+function getVisibleProducts() {
+    const search = $("searchInput").value.trim().toLowerCase();
+
+    let result = products.filter(product => {
+        const matchesCategory =
+            activeCategory === "All" ||
+            product.category === activeCategory;
+
+        const matchesSearch =
+            product.name.toLowerCase().includes(search);
+
+        return matchesCategory && matchesSearch;
+    });
+
+    const sort = $("sortSelect").value;
+
+    if (sort === "low") {
+        result.sort((a, b) => a.price - b.price);
+    } else if (sort === "high") {
+        result.sort((a, b) => b.price - a.price);
+    } else if (sort === "rating") {
+        result.sort((a, b) => (b.rating || 0) - (a.rating || 0));
+    }
+
+    return result;
+}
+
+function renderProducts() {
+    const visible = getVisibleProducts();
+
+    if (!visible.length) {
+        $("productsGrid").innerHTML =
+            '<p class="empty-message">No products found.</p>';
+        return;
+    }
+
+    $("productsGrid").innerHTML = visible.map(product => `
         <article class="product-card">
-
-            <div class="product-image-wrap"
-                 data-details="${product.id}"
-                 role="button"
-                 tabindex="0">
-
-                <img class="product-image"
-                     src="${escapeHtml(product.image)}"
-                     alt="${escapeHtml(product.name)}"
-                     loading="lazy">
-
-                <span class="product-badge">
-                    ${escapeHtml(product.category)}
-                </span>
-
-                <button class="quick-view-btn"
-                        data-details="${product.id}"
-                        type="button">
-                    Quick View
-                </button>
+            <div class="product-image"
+                 onclick="openProduct(${product.id})">
+                <img
+                    src="${escapeHTML(product.image || "")}"
+                    alt="${escapeHTML(product.name)}"
+                    loading="lazy">
             </div>
 
             <div class="product-info">
                 <span class="product-category">
-                    ${escapeHtml(product.category)}
+                    ${escapeHTML(product.category || "Product")}
                 </span>
 
-                <h3 class="product-title"
-                    data-details="${product.id}">
-                    ${escapeHtml(product.name)}
-                </h3>
+                <h3>${escapeHTML(product.name)}</h3>
 
-                <p class="product-description">
-                    ${escapeHtml(product.description || '')}
+                <div class="rating">
+                    ★ ${Number(product.rating || 0).toFixed(1)}
+                    <span>(${Number(product.reviews || 0)} reviews)</span>
+                </div>
+
+                <div class="price-row">
+                    <div>
+                        <span class="price">${money(product.price)}</span>
+                        ${product.oldPrice
+                            ? `<span class="old-price">${money(product.oldPrice)}</span>`
+                            : ""}
+                    </div>
+
+                    <button
+                        class="add-btn"
+                        onclick="addToCart(${product.id})"
+                        ${product.stock <= 0 ? "disabled" : ""}>
+                        ${product.stock <= 0 ? "Sold Out" : "Add +"}
+                    </button>
+                </div>
+
+                <p class="stock">
+                    ${product.stock > 0
+                        ? `${product.stock} available`
+                        : "Out of stock"}
                 </p>
-
-                <div class="product-rating">
-                    <span class="rating-stars">★</span>
-                    ${Number(product.rating || 0)}
-                    <span class="review-count">
-                        (${Number(product.reviews || 0)} reviews)
-                    </span>
-                </div>
-
-                <div class="product-price-row">
-                    <strong class="product-price">
-                        ${currency(product.price)}
-                    </strong>
-
-                    ${product.oldPrice ? `
-                        <span class="product-old-price">
-                            ${currency(product.oldPrice)}
-                        </span>
-                    ` : ''}
-                </div>
-
-                <button class="product-add-btn"
-                        data-add="${product.id}">
-                    Add to Cart +
-                </button>
             </div>
         </article>
-    `).join('');
-
-    grid.querySelectorAll('[data-add]').forEach(button => {
-        button.onclick = event => {
-            event.stopPropagation();
-            addToCart(Number(button.dataset.add));
-        };
-    });
-
-    grid.querySelectorAll('[data-details]').forEach(element => {
-        element.onclick = () => {
-            openProductDetails(Number(element.dataset.details));
-        };
-
-        element.onkeydown = event => {
-            if (event.key === 'Enter') {
-                openProductDetails(Number(element.dataset.details));
-            }
-        };
-    });
+    `).join("");
 }
 
-searchInput.addEventListener('input', renderProducts);
-sortSelect.addEventListener('change', renderProducts);
+$("searchInput").addEventListener("input", renderProducts);
+$("sortSelect").addEventListener("change", renderProducts);
 
-categoryButtons.forEach(button => {
-    button.addEventListener('click', () => {
-        categoryButtons.forEach(btn => btn.classList.remove('active'));
-        button.classList.add('active');
+function openProduct(id) {
+    const product = products.find(item => item.id === Number(id));
 
-        currentCategory = button.dataset.category;
-        renderProducts();
-    });
-});
-
-// =========================================================
-// PRODUCT DETAILS
-// =========================================================
-
-function openProductDetails(id) {
-    const product = products.find(p => p.id === id);
     if (!product) return;
 
-    $('#productModalContent').innerHTML = `
-        <button class="close-button product-modal-close"
-                id="closeProductModal">×</button>
+    $("productDetails").innerHTML = `
+        <img class="product-detail-image"
+             src="${escapeHTML(product.image || "")}"
+             alt="${escapeHTML(product.name)}">
 
-        <div class="product-details-layout">
-            <div class="product-details-image">
-                <img src="${escapeHtml(product.image)}"
-                     alt="${escapeHtml(product.name)}">
-            </div>
+        <span class="product-category">
+            ${escapeHTML(product.category || "")}
+        </span>
 
-            <div class="product-details-info">
-                <span class="section-label">
-                    ${escapeHtml(product.category)}
-                </span>
+        <h2>${escapeHTML(product.name)}</h2>
 
-                <h2>${escapeHtml(product.name)}</h2>
+        <p class="rating">★ ${Number(product.rating || 0).toFixed(1)}</p>
 
-                <div class="product-rating">
-                    <span class="rating-stars">★</span>
-                    ${Number(product.rating || 0)}
-                    <span class="review-count">
-                        (${Number(product.reviews || 0)} reviews)
-                    </span>
-                </div>
+        <p class="product-detail-description">
+            ${escapeHTML(product.description || "")}
+        </p>
 
-                <div class="details-price">
-                    ${currency(product.price)}
-                </div>
+        <h3 class="price">${money(product.price)}</h3>
 
-                ${product.oldPrice ? `
-                    <div class="product-old-price">
-                        ${currency(product.oldPrice)}
-                    </div>
-                ` : ''}
+        <p class="stock">${product.stock} available</p>
 
-                <p class="details-description">
-                    ${escapeHtml(product.description || '')}
-                </p>
-
-                <div class="details-feature">
-                    <span>✓</span> Quality product
-                </div>
-                <div class="details-feature">
-                    <span>✓</span> Easy checkout
-                </div>
-
-                <button class="btn btn-primary btn-block"
-                        id="detailsAddToCart">
-                    Add to Cart
-                </button>
-            </div>
-        </div>
+        <button class="btn btn-primary full-width"
+                onclick="addToCart(${product.id})"
+                ${product.stock <= 0 ? "disabled" : ""}>
+            Add to Cart
+        </button>
     `;
 
-    $('#productModal').classList.add('active');
-    document.body.classList.add('no-scroll');
-
-    $('#closeProductModal').onclick = closeProductDetails;
-
-    $('#detailsAddToCart').onclick = () => {
-        addToCart(product.id);
-        closeProductDetails();
-    };
+    $("productModal").classList.add("active");
 }
 
-function closeProductDetails() {
-    $('#productModal').classList.remove('active');
+$("closeProduct").addEventListener("click", () => {
+    $("productModal").classList.remove("active");
+});
 
-    if (!cartPanel.classList.contains('active') &&
-        !checkoutModal.classList.contains('active')) {
-        document.body.classList.remove('no-scroll');
+/* =========================================================
+   CART
+========================================================= */
+
+function getCartKey() {
+    return currentUser
+        ? `${CART_KEY}_${currentUser.id}`
+        : `${CART_KEY}_guest`;
+}
+
+function loadCart() {
+    try {
+        cart = JSON.parse(localStorage.getItem(getCartKey()) || "[]");
+    } catch {
+        cart = [];
     }
 }
 
-$('#productModalBackdrop').onclick = closeProductDetails;
-
-// =========================================================
-// CART
-// =========================================================
-
 function saveCart() {
-    localStorage.setItem('ministore_cart', JSON.stringify(cart));
-    renderCart();
+    localStorage.setItem(getCartKey(), JSON.stringify(cart));
 }
 
 function addToCart(id) {
-    const product = products.find(p => p.id === id);
+    const product = products.find(item => item.id === Number(id));
 
-    if (!product) {
-        toast('Product not found.', true);
+    if (!product || product.stock <= 0) {
+        showToast("Product is out of stock");
         return;
     }
 
-    let item = cart.find(x => x.productId === id);
+    const existing = cart.find(item => item.productId === product.id);
 
-    if (item) {
-        if (item.quantity >= 100) {
-            toast('Maximum quantity reached.', true);
+    if (existing) {
+        if (existing.quantity >= product.stock) {
+            showToast("You reached the available stock");
             return;
         }
 
-        item.quantity++;
+        existing.quantity++;
     } else {
         cart.push({
-            productId: id,
+            productId: product.id,
             quantity: 1
         });
     }
 
     saveCart();
-    toast(`${product.name} added to cart.`);
+    renderCart();
+    $("productModal").classList.remove("active");
+    showToast("Product added to cart");
 }
 
-function cartQuantity() {
-    return cart.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
+function changeQuantity(id, amount) {
+    const item = cart.find(entry => entry.productId === Number(id));
+    const product = products.find(entry => entry.id === Number(id));
+
+    if (!item || !product) return;
+
+    const next = item.quantity + amount;
+
+    if (next <= 0) {
+        cart = cart.filter(entry => entry.productId !== Number(id));
+    } else if (next > product.stock) {
+        showToast("Not enough stock available");
+        return;
+    } else {
+        item.quantity = next;
+    }
+
+    saveCart();
+    renderCart();
 }
 
-function cartSubtotal() {
-    return cart.reduce((sum, item) => {
+function removeFromCart(id) {
+    cart = cart.filter(item => item.productId !== Number(id));
+    saveCart();
+    renderCart();
+}
+
+function cartTotal() {
+    return cart.reduce((total, item) => {
         const product = products.find(p => p.id === item.productId);
-        return sum + (product ? product.price * item.quantity : 0);
+        return total + (product ? product.price * item.quantity : 0);
     }, 0);
 }
 
 function renderCart() {
-    cartCount.textContent = cartQuantity();
-    cartTotal.textContent = currency(cartSubtotal());
+    $("cartCount").textContent = cart.reduce(
+        (total, item) => total + item.quantity, 0
+    );
+
+    $("cartTotal").textContent = money(cartTotal());
+    $("checkoutTotal").textContent = money(cartTotal());
 
     if (!cart.length) {
-        cartItems.innerHTML = `
-            <div class="cart-empty">
-                <div class="empty-icon">🛒</div>
-                <h3>Your cart is empty</h3>
-                <p>Add products to get started.</p>
-            </div>
-        `;
+        $("cartItems").innerHTML =
+            '<p class="empty-message">Your cart is empty.</p>';
         return;
     }
 
-    cartItems.innerHTML = cart.map(item => {
+    $("cartItems").innerHTML = cart.map(item => {
         const product = products.find(p => p.id === item.productId);
-        if (!product) return '';
+
+        if (!product) return "";
 
         return `
             <div class="cart-item">
-                <img class="cart-item-image"
-                     src="${escapeHtml(product.image)}"
-                     alt="${escapeHtml(product.name)}">
+                <img src="${escapeHTML(product.image || "")}"
+                     alt="${escapeHTML(product.name)}">
 
-                <div class="cart-item-info">
-                    <h3>${escapeHtml(product.name)}</h3>
-                    <div class="cart-item-price">${currency(product.price)}</div>
+                <div>
+                    <h4>${escapeHTML(product.name)}</h4>
+                    <p class="price">${money(product.price * item.quantity)}</p>
 
-                    <div class="cart-item-actions">
-                        <button class="quantity-btn"
-                                data-minus="${product.id}">−</button>
-                        <span class="quantity-value">${item.quantity}</span>
-                        <button class="quantity-btn"
-                                data-plus="${product.id}">+</button>
+                    <div class="quantity-controls">
+                        <button onclick="changeQuantity(${product.id}, -1)">−</button>
+                        <span>${item.quantity}</span>
+                        <button onclick="changeQuantity(${product.id}, 1)">+</button>
                     </div>
                 </div>
 
-                <button class="remove-item"
-                        data-remove="${product.id}">
+                <button class="remove-btn"
+                        onclick="removeFromCart(${product.id})">
                     Remove
                 </button>
             </div>
         `;
-    }).join('');
-
-    cartItems.querySelectorAll('[data-plus]').forEach(button => {
-        button.onclick = () => {
-            const item = cart.find(x => x.productId === Number(button.dataset.plus));
-            if (!item) return;
-
-            if (item.quantity >= 100) {
-                toast('Maximum quantity reached.', true);
-                return;
-            }
-
-            item.quantity++;
-            saveCart();
-        };
-    });
-
-    cartItems.querySelectorAll('[data-minus]').forEach(button => {
-        button.onclick = () => {
-            const id = Number(button.dataset.minus);
-            const item = cart.find(x => x.productId === id);
-            if (!item) return;
-
-            item.quantity--;
-
-            if (item.quantity <= 0) {
-                cart = cart.filter(x => x.productId !== id);
-            }
-
-            saveCart();
-        };
-    });
-
-    cartItems.querySelectorAll('[data-remove]').forEach(button => {
-        button.onclick = () => {
-            cart = cart.filter(x => x.productId !== Number(button.dataset.remove));
-            saveCart();
-        };
-    });
+    }).join("");
 }
 
-// =========================================================
-// OVERLAYS
-// =========================================================
-
-function showOverlay() {
-    overlay.classList.add('active');
-    document.body.classList.add('no-scroll');
-}
-
-function hideOverlay() {
-    overlay.classList.remove('active');
-    cartPanel.classList.remove('active');
-    checkoutModal.classList.remove('active');
-    document.body.classList.remove('no-scroll');
-
-    checkoutForm.style.display = '';
-    orderSuccess.style.display = 'none';
-}
-
-function openCart() {
-    renderCart();
-    showOverlay();
-    cartPanel.classList.add('active');
-}
+$("cartBtn").addEventListener("click", () => {
+    $("cartPanel").classList.add("active");
+    $("cartOverlay").classList.add("active");
+});
 
 function closeCart() {
-    cartPanel.classList.remove('active');
-
-    if (!checkoutModal.classList.contains('active')) {
-        overlay.classList.remove('active');
-        document.body.classList.remove('no-scroll');
-    }
+    $("cartPanel").classList.remove("active");
+    $("cartOverlay").classList.remove("active");
 }
 
-$('#openCartBtn').onclick = openCart;
-$('#closeCartBtn').onclick = closeCart;
-$('#continueShoppingBtn').onclick = hideOverlay;
-overlay.onclick = hideOverlay;
+$("closeCart").addEventListener("click", closeCart);
+$("cartOverlay").addEventListener("click", closeCart);
 
-// =========================================================
-// CHECKOUT
-// =========================================================
+/* =========================================================
+   CHECKOUT AND PLACE ORDER
+========================================================= */
 
-function renderCheckoutSummary() {
-    checkoutSummary.innerHTML = `
-        <h3>Order Summary</h3>
-
-        ${cart.map(item => {
-        const product = products.find(p => p.id === item.productId);
-        if (!product) return '';
-
-        return `
-                <div class="checkout-summary-row">
-                    <span>${escapeHtml(product.name)} × ${item.quantity}</span>
-                    <strong>${currency(product.price * item.quantity)}</strong>
-                </div>
-            `;
-    }).join('')}
-
-        <div class="checkout-summary-row checkout-summary-total">
-            <span>Total</span>
-            <strong>${currency(cartSubtotal())}</strong>
-        </div>
-    `;
-}
-
-function openCheckout() {
+$("checkoutBtn").addEventListener("click", () => {
     if (!cart.length) {
-        toast('Your cart is empty.');
+        showToast("Your cart is empty");
         return;
     }
 
-    cartPanel.classList.remove('active');
-    checkoutModal.classList.add('active');
+    if (!currentUser) {
+        closeCart();
+        openAuth("login");
+        showToast("Please login before checkout");
+        return;
+    }
 
-    checkoutForm.style.display = '';
-    orderSuccess.style.display = 'none';
+    $("checkoutTotal").textContent = money(cartTotal());
+    $("checkoutModal").classList.add("active");
+    closeCart();
+});
 
-    renderCheckoutSummary();
-    showOverlay();
+$("closeCheckout").addEventListener("click", () => {
+    $("checkoutModal").classList.remove("active");
+});
+
+async function submitOrderToSupabase(orderData) {
+    if (!currentUser) {
+        throw new Error("Please login before placing an order");
+    }
+
+    const items = cart.map(item => ({
+        productId: Number(item.productId),
+        quantity: Number(item.quantity)
+    }));
+
+    const { data, error } = await supabaseClient.rpc("place_order", {
+        p_customer_name: orderData.customerName,
+        p_phone: orderData.phone,
+        p_email: orderData.email,
+        p_address: orderData.address,
+        p_notes: orderData.notes || "",
+        p_items: items
+    });
+
+    if (error) throw error;
+
+    if (!data || !data.success) {
+        throw new Error("Order could not be completed");
+    }
+
+    return data;
 }
 
-$('#checkoutBtn').onclick = openCheckout;
-$('#closeCheckoutBtn').onclick = hideOverlay;
-
-async function submitOrder(event) {
+$("checkoutForm").addEventListener("submit", async event => {
     event.preventDefault();
 
-    if (!cart.length) {
-        toast('Your cart is empty.');
+    if (!currentUser) {
+        showToast("Please login first");
+        $("checkoutModal").classList.remove("active");
+        openAuth("login");
         return;
     }
 
-    const formData = new FormData(checkoutForm);
+    if (!cart.length) {
+        showToast("Your cart is empty");
+        return;
+    }
 
-    const payload = {
-        customerName: String(formData.get('customerName') || '').trim(),
-        phone: String(formData.get('phone') || '').trim(),
-        email: String(formData.get('email') || '').trim(),
-        address: String(formData.get('address') || '').trim(),
-        notes: String(formData.get('notes') || '').trim(),
-        items: cart.map(item => ({
-            productId: item.productId,
-            quantity: item.quantity
-        }))
-    };
-
-    const button = $('#confirmOrderBtn');
+    const button = $("placeOrderBtn");
     button.disabled = true;
-    button.textContent = 'Submitting...';
+    button.textContent = "Processing...";
 
     try {
-        const data = await fetchJson('/api/orders', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-        });
+        const orderData = {
+            customerName: $("customerName").value.trim(),
+            phone: $("phone").value.trim(),
+            email: $("email").value.trim(),
+            address: $("address").value.trim(),
+            notes: $("notes").value.trim()
+        };
 
-        if (!data.success || !data.order) {
-            throw new Error(data.message || 'Order failed.');
-        }
+        const result = await submitOrderToSupabase(orderData);
 
         cart = [];
         saveCart();
-        checkoutForm.reset();
-        checkoutForm.style.display = 'none';
+        renderCart();
 
-        orderSuccess.style.display = 'block';
-        orderSuccess.innerHTML = `
-            <div class="order-success">
-                <div class="success-icon">✓</div>
-                <h2>Order Placed!</h2>
-                <p>Thank you for shopping with MiniStore.</p>
-                <div class="order-number">
-                    Order ID: ${escapeHtml(data.order.id)}
-                </div>
-                <h3>${currency(data.order.total)}</h3>
-                <button class="btn btn-primary btn-block"
-                        id="successContinueBtn">
-                    Continue Shopping
-                </button>
-                <button class="btn btn-secondary btn-block"
-                        id="successOrdersBtn">
-                    View My Orders
-                </button>
-            </div>
-        `;
+        $("checkoutForm").reset();
+        $("checkoutModal").classList.remove("active");
 
-        $('#successContinueBtn').onclick = hideOverlay;
-        $('#successOrdersBtn').onclick = () => {
-            hideOverlay();
-            $('#ordersSection').scrollIntoView({ behavior: 'smooth' });
-            loadOrders();
-        };
+        await loadProducts();
+        await loadOrders();
 
-        toast('Order placed successfully!');
-        loadOrders();
-
+        showToast(`Order placed successfully! #${result.order_id}`);
     } catch (error) {
-        toast(error.message || 'Could not submit order.', true);
+        console.error("Checkout error:", error);
+        showToast(error.message || "Could not place your order");
     } finally {
         button.disabled = false;
-        button.textContent = 'Confirm Order';
+        button.textContent = "Place Order";
     }
-}
+});
 
-checkoutForm.addEventListener('submit', submitOrder);
-
-// =========================================================
-// ORDERS
-// =========================================================
+/* =========================================================
+   USER ORDERS
+========================================================= */
 
 async function loadOrders() {
-    ordersList.innerHTML = '<div class="loading">Loading orders...</div>';
-
-    try {
-        const orders = await fetchJson('/api/orders');
-
-        if (!Array.isArray(orders) || orders.length === 0) {
-            ordersList.innerHTML = `
-                <div class="empty-state">
-                    <h3>No orders yet</h3>
-                    <p>Your purchases will appear here.</p>
-                </div>
-            `;
-            return;
-        }
-
-        ordersList.innerHTML = [...orders].reverse().map(order => `
-            <article class="order-card">
-                <div class="order-card-header">
-                    <strong>${escapeHtml(order.id)}</strong>
-                    <span class="order-status">${escapeHtml(order.status || 'pending')}</span>
-                </div>
-
-                <p class="order-details">${escapeHtml(order.createdAt || '')}</p>
-
-                <p class="order-details">
-                    ${(order.items || []).map(item =>
-            `${escapeHtml(item.name)} × ${Number(item.quantity || 0)}`
-        ).join(' · ')}
-                </p>
-
-                <button class="btn btn-secondary order-details-toggle"
-                        data-order-details="${escapeHtml(order.id)}">
-                    View Details
-                </button>
-
-                <div class="order-full-details" id="details-${escapeHtml(order.id)}">
-                    <p><strong>Customer:</strong> ${escapeHtml(order.customerName || '—')}</p>
-                    <p><strong>Phone:</strong> ${escapeHtml(order.phone || '—')}</p>
-                    <p><strong>Email:</strong> ${escapeHtml(order.email || '—')}</p>
-                    <p><strong>Address:</strong> ${escapeHtml(order.address || '—')}</p>
-                    <p><strong>Notes:</strong> ${escapeHtml(order.notes || '—')}</p>
-
-                    <h4>Items</h4>
-
-                    ${(order.items || []).map(item => `
-                        <div class="order-item-row">
-                            <span>${escapeHtml(item.name)} × ${Number(item.quantity || 0)}</span>
-                            <strong>${currency(item.subtotal ?? (item.price * item.quantity))}</strong>
-                        </div>
-                    `).join('')}
-                </div>
-
-                <div class="cart-total-row order-total-row">
-                    <span>Total</span>
-                    <strong>${currency(order.total)}</strong>
-                </div>
-            </article>
-        `).join('');
-
-        ordersList.querySelectorAll('[data-order-details]').forEach(button => {
-            button.onclick = () => {
-                const id = button.dataset.orderDetails;
-                const panel = document.getElementById(`details-${id}`);
-
-                if (!panel) return;
-
-                panel.classList.toggle('open');
-
-                button.textContent = panel.classList.contains('open')
-                    ? 'Hide Details'
-                    : 'View Details';
-            };
-        });
-
-    } catch {
-        ordersList.innerHTML = `
-            <div class="empty-state">
-                <h3>Could not load orders</h3>
-                <p>Make sure the server is running.</p>
-            </div>
-        `;
+    if (!currentUser) {
+        $("ordersList").innerHTML =
+            "<p>Please login to view your orders.</p>";
+        return;
     }
+
+    $("ordersList").innerHTML =
+        '<p class="loading">Loading your orders...</p>';
+
+    const { data, error } = await supabaseClient
+        .from("orders")
+        .select(`
+            id,
+            customer_name,
+            total,
+            status,
+            created_at,
+            order_items (
+                product_name,
+                unit_price,
+                quantity,
+                subtotal
+            )
+        `)
+        .eq("user_id", currentUser.id)
+        .order("created_at", { ascending: false });
+
+    if (error) {
+        console.error(error);
+        $("ordersList").innerHTML =
+            "<p>Could not load orders. Please try again.</p>";
+        return;
+    }
+
+    if (!data || data.length === 0) {
+        $("ordersList").innerHTML =
+            '<p class="empty-message">You have no orders yet.</p>';
+        return;
+    }
+
+    $("ordersList").innerHTML = data.map(order => `
+        <article class="order-card">
+            <h3>Order #${escapeHTML(order.id)}</h3>
+
+            <p>Customer: ${escapeHTML(order.customer_name)}</p>
+
+            <p>Status: ${escapeHTML(order.status)}</p>
+
+            <p>Date: ${new Date(order.created_at).toLocaleString()}</p>
+
+            <div class="order-items">
+                ${(order.order_items || []).map(item => `
+                    <div>
+                        ${escapeHTML(item.product_name)}
+                        × ${Number(item.quantity)}
+                        — ${money(item.subtotal)}
+                    </div>
+                `).join("")}
+            </div>
+
+            <p class="order-total">
+                Total: ${money(order.total)}
+            </p>
+        </article>
+    `).join("");
 }
 
-$('#refreshOrdersBtn').onclick = loadOrders;
+/* =========================================================
+   INITIALIZATION
+========================================================= */
 
-// =========================================================
-// INIT
-// =========================================================
-
-async function init() {
+async function initializeStore() {
+    await initializeAuth();
+    loadCart();
+    await loadProducts();
     renderCart();
-
-    try {
-        products = await fetchJson('/api/products');
-        renderProducts();
-        renderCart();
-    } catch {
-        grid.innerHTML = `
-            <div class="empty-state">
-                <h3>Could not load products</h3>
-                <p>Check that MiniStore is running.</p>
-            </div>
-        `;
-    }
-
-    loadOrders();
 }
 
-init();
+initializeStore();
