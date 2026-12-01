@@ -1,4 +1,3 @@
-
 "use strict";
 
 /* =========================================================
@@ -8,10 +7,13 @@
 const SUPABASE_URL = "https://iaedpepyqnrttekkfrbb.supabase.co";
 const SUPABASE_KEY = "sb_publishable_p7EE5fu5RZVHiUTMsbi-yg_1YWmcJX_";
 
-const supabaseClient = window.supabase.createClient(
-    SUPABASE_URL,
-    SUPABASE_KEY
-);
+// null when the SDK could not be downloaded. The rest of the page keeps working.
+const supabaseClient = window.supabase
+    ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY)
+    : null;
+
+const REQUEST_TIMEOUT_MS = 15000;
+const SDK_ERROR = "Could not reach the store service. Please refresh the page.";
 
 /* =========================================================
    PRODUCTS PRESENTATION DATA
@@ -102,6 +104,8 @@ let products = [];
 let cart = [];
 let activeCategory = "All";
 let authMode = "login";
+let productsLoaded = false;
+let isPlacingOrder = false;
 
 const CART_KEY = "ministore_cart";
 
@@ -161,8 +165,9 @@ function openAuth(mode) {
     $("authModal").classList.add("active");
 }
 
-async function updateAuthUI(user) {
+function updateAuthUI(user) {
     const previousUserId = currentUser?.id ?? null;
+    const userId = user?.id ?? null;
     currentUser = user;
 
     $("loginBtn").hidden = !!user;
@@ -170,35 +175,30 @@ async function updateAuthUI(user) {
     $("logoutBtn").hidden = !user;
     $("userEmail").textContent = user?.email || "";
 
-    if (previousUserId !== (user?.id ?? null)) {
-        cart = [];
-        loadCart();
-        renderCart();
-    }
+    // Token refreshes fire auth events too; only react to a change of user.
+    if (previousUserId === userId) return;
+
+    loadCart();
 
     if (user) {
-        await loadOrders();
+        mergeGuestCart();
+        if (!$("email").value) $("email").value = user.email || "";
     } else {
-        $("ordersList").innerHTML =
-            "<p>Please login to view your orders.</p>";
+        $("checkoutForm").reset();
+        $("checkoutModal").classList.remove("active");
     }
+
+    renderCart();
+    loadOrders();
 }
 
-async function initializeAuth() {
-    const { data, error } = await supabaseClient.auth.getSession();
+function initializeAuth() {
+    if (!supabaseClient) return;
 
-    if (error) {
-        console.error(error);
-        showToast("Could not restore your session");
-        return;
-    }
-
-    await updateAuthUI(data.session?.user || null);
-
+    // Fires INITIAL_SESSION (restored session), SIGNED_IN and SIGNED_OUT.
+    // setTimeout avoids calling Supabase from inside its own auth lock.
     supabaseClient.auth.onAuthStateChange((_event, session) => {
-        setTimeout(() => {
-            updateAuthUI(session?.user || null);
-        }, 0);
+        setTimeout(() => updateAuthUI(session?.user || null), 0);
     });
 }
 
@@ -206,6 +206,8 @@ $("loginBtn").addEventListener("click", () => openAuth("login"));
 $("registerBtn").addEventListener("click", () => openAuth("register"));
 
 $("logoutBtn").addEventListener("click", async () => {
+    if (!supabaseClient) return showToast(SDK_ERROR);
+
     const { error } = await supabaseClient.auth.signOut();
 
     if (error) {
@@ -223,6 +225,8 @@ $("closeAuth").addEventListener("click", () => {
 $("authForm").addEventListener("submit", async event => {
     event.preventDefault();
 
+    if (!supabaseClient) return showToast(SDK_ERROR);
+
     const email = $("authEmail").value.trim();
     const password = $("authPassword").value;
 
@@ -235,7 +239,8 @@ $("authForm").addEventListener("submit", async event => {
         if (authMode === "register") {
             result = await supabaseClient.auth.signUp({
                 email,
-                password
+                password,
+                options: { emailRedirectTo: window.location.origin }
             });
         } else {
             result = await supabaseClient.auth.signInWithPassword({
@@ -252,6 +257,7 @@ $("authForm").addEventListener("submit", async event => {
             showToast("Check your email to confirm your account.");
         } else {
             $("authModal").classList.remove("active");
+            $("authForm").reset();
             showToast(
                 authMode === "register"
                     ? "Account created successfully"
@@ -269,19 +275,45 @@ $("authForm").addEventListener("submit", async event => {
    PRODUCTS
 ========================================================= */
 
-async function loadProducts() {
-    $("productsGrid").innerHTML =
-        '<p class="loading">Loading products...</p>';
+function showProductsError() {
+    // Keep already displayed products if only a refresh failed.
+    if (productsLoaded) {
+        showToast("Could not refresh products");
+        return;
+    }
 
-    const { data, error } = await supabaseClient
-        .from("products")
-        .select("id, name, price, stock")
-        .order("id");
+    $("productsGrid").innerHTML = `
+        <div class="empty-message">
+            <p>Could not load products. Please try again later.</p>
+            <button type="button" class="add-btn" onclick="loadProducts()">Retry</button>
+        </div>`;
+}
+
+async function loadProducts() {
+    if (!supabaseClient) return showProductsError();
+
+    if (!productsLoaded) {
+        $("productsGrid").innerHTML =
+            '<p class="loading">Loading products...</p>';
+    }
+
+    let response;
+
+    try {
+        response = await supabaseClient
+            .from("products")
+            .select("id, name, price, stock")
+            .order("id")
+            .abortSignal(AbortSignal.timeout(REQUEST_TIMEOUT_MS));
+    } catch (error) {
+        response = { error };
+    }
+
+    const { data, error } = response;
 
     if (error) {
         console.error(error);
-        $("productsGrid").innerHTML =
-            "<p>Could not load products. Please try again later.</p>";
+        showProductsError();
         return;
     }
 
@@ -299,8 +331,15 @@ async function loadProducts() {
         };
     });
 
+    productsLoaded = true;
+
+    if (!products.some(p => (p.category || "Other") === activeCategory)) {
+        activeCategory = "All";
+    }
+
     renderCategories();
     renderProducts();
+    renderCart();
 }
 
 function renderCategories() {
@@ -311,6 +350,7 @@ function renderCategories() {
 
     $("categories").innerHTML = categories.map(category => `
         <button
+            type="button"
             class="category ${category === activeCategory ? "active" : ""}"
             data-category="${escapeHTML(category)}">
             ${escapeHTML(category)}
@@ -332,10 +372,10 @@ function getVisibleProducts() {
     let result = products.filter(product => {
         const matchesCategory =
             activeCategory === "All" ||
-            product.category === activeCategory;
+            (product.category || "Other") === activeCategory;
 
         const matchesSearch =
-            product.name.toLowerCase().includes(search);
+            String(product.name || "").toLowerCase().includes(search);
 
         return matchesCategory && matchesSearch;
     });
@@ -354,6 +394,9 @@ function getVisibleProducts() {
 }
 
 function renderProducts() {
+    // Typing or sorting before data arrives must not show "No products found".
+    if (!productsLoaded) return;
+
     const visible = getVisibleProducts();
 
     if (!visible.length) {
@@ -387,12 +430,13 @@ function renderProducts() {
                 <div class="price-row">
                     <div>
                         <span class="price">${money(product.price)}</span>
-                        ${product.oldPrice
+                        ${product.oldPrice > product.price
                             ? `<span class="old-price">${money(product.oldPrice)}</span>`
                             : ""}
                     </div>
 
                     <button
+                        type="button"
                         class="add-btn"
                         onclick="addToCart(${product.id})"
                         ${product.stock <= 0 ? "disabled" : ""}>
@@ -437,9 +481,11 @@ function openProduct(id) {
 
         <h3 class="price">${money(product.price)}</h3>
 
-        <p class="stock">${product.stock} available</p>
+        <p class="stock">
+            ${product.stock > 0 ? `${product.stock} available` : "Out of stock"}
+        </p>
 
-        <button class="btn btn-primary full-width"
+        <button type="button" class="btn btn-primary full-width"
                 onclick="addToCart(${product.id})"
                 ${product.stock <= 0 ? "disabled" : ""}>
             Add to Cart
@@ -463,16 +509,57 @@ function getCartKey() {
         : `${CART_KEY}_guest`;
 }
 
-function loadCart() {
+function readCart(key) {
     try {
-        cart = JSON.parse(localStorage.getItem(getCartKey()) || "[]");
+        const stored = JSON.parse(localStorage.getItem(key) || "[]");
+
+        return Array.isArray(stored)
+            ? stored.filter(item =>
+                Number.isInteger(item?.productId) &&
+                Number.isInteger(item?.quantity) &&
+                item.quantity > 0)
+            : [];
     } catch {
-        cart = [];
+        return [];
     }
 }
 
+function loadCart() {
+    cart = readCart(getCartKey());
+}
+
 function saveCart() {
-    localStorage.setItem(getCartKey(), JSON.stringify(cart));
+    try {
+        localStorage.setItem(getCartKey(), JSON.stringify(cart));
+    } catch (error) {
+        console.warn("Cart could not be saved", error);
+    }
+}
+
+// Items added before logging in move into the user's own cart.
+function mergeGuestCart() {
+    const guestKey = `${CART_KEY}_guest`;
+    const guestCart = readCart(guestKey);
+
+    if (!guestCart.length) return;
+
+    guestCart.forEach(guest => {
+        const existing = cart.find(item => item.productId === guest.productId);
+
+        if (existing) {
+            existing.quantity = Math.max(existing.quantity, guest.quantity);
+        } else {
+            cart.push(guest);
+        }
+    });
+
+    saveCart();
+
+    try {
+        localStorage.removeItem(guestKey);
+    } catch (error) {
+        console.warn(error);
+    }
 }
 
 function addToCart(id) {
@@ -515,7 +602,7 @@ function changeQuantity(id, amount) {
 
     if (next <= 0) {
         cart = cart.filter(entry => entry.productId !== Number(id));
-    } else if (next > product.stock) {
+    } else if (amount > 0 && next > product.stock) {
         showToast("Not enough stock available");
         return;
     } else {
@@ -556,7 +643,21 @@ function renderCart() {
     $("cartItems").innerHTML = cart.map(item => {
         const product = products.find(p => p.id === item.productId);
 
-        if (!product) return "";
+        // Keep unknown items visible so they can be removed.
+        if (!product) {
+            if (!productsLoaded) return "";
+
+            return `
+                <div class="cart-item">
+                    <span></span>
+                    <h4>Product no longer available</h4>
+                    <button type="button" class="remove-btn"
+                            onclick="removeFromCart(${Number(item.productId)})">
+                        Remove
+                    </button>
+                </div>
+            `;
+        }
 
         return `
             <div class="cart-item">
@@ -568,13 +669,16 @@ function renderCart() {
                     <p class="price">${money(product.price * item.quantity)}</p>
 
                     <div class="quantity-controls">
-                        <button onclick="changeQuantity(${product.id}, -1)">−</button>
+                        <button type="button" onclick="changeQuantity(${product.id}, -1)">−</button>
                         <span>${item.quantity}</span>
-                        <button onclick="changeQuantity(${product.id}, 1)">+</button>
+                        <button type="button" onclick="changeQuantity(${product.id}, 1)">+</button>
                     </div>
+                    ${item.quantity > product.stock
+                        ? `<p class="stock">Only ${product.stock} available</p>`
+                        : ""}
                 </div>
 
-                <button class="remove-btn"
+                <button type="button" class="remove-btn"
                         onclick="removeFromCart(${product.id})">
                     Remove
                 </button>
@@ -622,15 +726,10 @@ $("closeCheckout").addEventListener("click", () => {
     $("checkoutModal").classList.remove("active");
 });
 
-async function submitOrderToSupabase(orderData) {
+async function submitOrderToSupabase(orderData, items) {
     if (!currentUser) {
         throw new Error("Please login before placing an order");
     }
-
-    const items = cart.map(item => ({
-        productId: Number(item.productId),
-        quantity: Number(item.quantity)
-    }));
 
     const { data, error } = await supabaseClient.rpc("place_order", {
         p_customer_name: orderData.customerName,
@@ -665,6 +764,18 @@ $("checkoutForm").addEventListener("submit", async event => {
         return;
     }
 
+    if (isPlacingOrder) return;
+
+    if (!supabaseClient) return showToast(SDK_ERROR);
+
+    // Snapshot, so changes made while the request is pending are not lost.
+    const ownerKey = getCartKey();
+    const items = cart.map(item => ({
+        productId: Number(item.productId),
+        quantity: Number(item.quantity)
+    }));
+
+    isPlacingOrder = true;
     const button = $("placeOrderBtn");
     button.disabled = true;
     button.textContent = "Processing...";
@@ -678,23 +789,41 @@ $("checkoutForm").addEventListener("submit", async event => {
             notes: $("notes").value.trim()
         };
 
-        const result = await submitOrderToSupabase(orderData);
+        if (!orderData.customerName || !orderData.phone || !orderData.address) {
+            throw new Error("Name, phone and address are required");
+        }
 
-        cart = [];
-        saveCart();
+        const result = await submitOrderToSupabase(orderData, items);
+
+        // Reached only on success: remove exactly what was ordered.
+        const remaining = readCart(ownerKey)
+            .map(item => {
+                const ordered = items.find(i => i.productId === item.productId);
+                return { ...item, quantity: item.quantity - (ordered?.quantity || 0) };
+            })
+            .filter(item => item.quantity > 0);
+
+        try {
+            localStorage.setItem(ownerKey, JSON.stringify(remaining));
+        } catch (error) {
+            console.warn(error);
+        }
+
+        if (getCartKey() === ownerKey) cart = remaining;
         renderCart();
 
         $("checkoutForm").reset();
         $("checkoutModal").classList.remove("active");
 
-        await loadProducts();
-        await loadOrders();
-
         showToast(`Order placed successfully! #${result.order_id}`);
+
+        await Promise.all([loadProducts(), loadOrders()]);
     } catch (error) {
         console.error("Checkout error:", error);
         showToast(error.message || "Could not place your order");
+        await loadProducts(); // show current stock; the cart is left untouched
     } finally {
+        isPlacingOrder = false;
         button.disabled = false;
         button.textContent = "Place Order";
     }
@@ -705,7 +834,9 @@ $("checkoutForm").addEventListener("submit", async event => {
 ========================================================= */
 
 async function loadOrders() {
-    if (!currentUser) {
+    const userId = currentUser?.id;
+
+    if (!userId || !supabaseClient) {
         $("ordersList").innerHTML =
             "<p>Please login to view your orders.</p>";
         return;
@@ -729,8 +860,11 @@ async function loadOrders() {
                 subtotal
             )
         `)
-        .eq("user_id", currentUser.id)
+        .eq("user_id", userId)
         .order("created_at", { ascending: false });
+
+    // The user logged out or switched while this request was running.
+    if (currentUser?.id !== userId) return;
 
     if (error) {
         console.error(error);
@@ -776,11 +910,11 @@ async function loadOrders() {
    INITIALIZATION
 ========================================================= */
 
-async function initializeStore() {
-    await initializeAuth();
+function initializeStore() {
     loadCart();
-    await loadProducts();
     renderCart();
+    initializeAuth();   // independent: an auth problem never blocks products
+    loadProducts();
 }
 
 initializeStore();

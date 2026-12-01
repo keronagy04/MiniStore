@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>MiniStore | Your Everyday Store</title>
-    <link rel="stylesheet" href="/style.css">
+    <link rel="stylesheet" href="/style.css?v=2">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
@@ -22,10 +22,10 @@
 
     <div class="nav-actions">
         <span id="userEmail" class="user-email"></span>
-        <button id="loginBtn" class="btn btn-outline">Login</button>
-        <button id="registerBtn" class="btn btn-primary">Register</button>
-        <button id="logoutBtn" class="btn btn-outline" hidden>Logout</button>
-        <button id="cartBtn" class="cart-button">
+        <button type="button" id="loginBtn" class="btn btn-outline">Login</button>
+        <button type="button" id="registerBtn" class="btn btn-primary">Register</button>
+        <button type="button" id="logoutBtn" class="btn btn-outline" hidden>Logout</button>
+        <button type="button" id="cartBtn" class="cart-button">
             Cart <span id="cartCount">0</span>
         </button>
     </div>
@@ -71,7 +71,7 @@
 
         <div class="shop-toolbar">
             <div id="categories" class="categories">
-                <button class="category active" data-category="All">All</button>
+                <button type="button" class="category active" data-category="All">All</button>
             </div>
 
             <select id="sortSelect">
@@ -121,7 +121,7 @@
 <aside class="cart-panel" id="cartPanel">
     <div class="panel-heading">
         <h2>Your Cart</h2>
-        <button id="closeCart" class="close-btn">&times;</button>
+        <button type="button" id="closeCart" class="close-btn">&times;</button>
     </div>
 
     <div id="cartItems"></div>
@@ -131,7 +131,7 @@
             <span>Total</span>
             <strong id="cartTotal">EGP 0.00</strong>
         </div>
-        <button id="checkoutBtn" class="btn btn-primary full-width">
+        <button type="button" id="checkoutBtn" class="btn btn-primary full-width">
             Proceed to Checkout
         </button>
     </div>
@@ -140,7 +140,7 @@
 <!-- Product Details -->
 <div class="modal-overlay" id="productModal">
     <div class="modal product-modal">
-        <button class="close-btn modal-close" id="closeProduct">&times;</button>
+        <button type="button" class="close-btn modal-close" id="closeProduct">&times;</button>
         <div id="productDetails"></div>
     </div>
 </div>
@@ -148,7 +148,7 @@
 <!-- Checkout -->
 <div class="modal-overlay" id="checkoutModal">
     <div class="modal">
-        <button class="close-btn modal-close" id="closeCheckout">&times;</button>
+        <button type="button" class="close-btn modal-close" id="closeCheckout">&times;</button>
         <h2>Checkout</h2>
 
         <form id="checkoutForm">
@@ -181,7 +181,7 @@
 <!-- Authentication -->
 <div class="modal-overlay" id="authModal">
     <div class="modal">
-        <button class="close-btn modal-close" id="closeAuth">&times;</button>
+        <button type="button" class="close-btn modal-close" id="closeAuth">&times;</button>
         <h2 id="authTitle">Login</h2>
 
         <form id="authForm">
@@ -205,6 +205,6 @@
 
 <div id="toast" class="toast"></div>
 
-<script src="/script.js"></script>
+<script src="/script.js?v=2"></script>
 </body>
 </html>
