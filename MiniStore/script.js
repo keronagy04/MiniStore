@@ -6,7 +6,7 @@
 ========================================================= */
 
 const SUPABASE_URL = "https://iaedpepyqnrttekkfrbb.supabase.co";
-const SUPABASE_KEY = "YOUR_SUPABASE_PUBLISHABLE_KEY";
+const SUPABASE_KEY = "sb_publishable_p7EE5fu5RZVHiUTMsbi-yg_1YWmcJX_";
 
 const supabaseClient = window.supabase.createClient(
     SUPABASE_URL,
